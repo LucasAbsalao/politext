@@ -1,9 +1,12 @@
 /*** Includes ***/
 #include <asm-generic/errno-base.h>
+#include <asm-generic/ioctls.h>
 #include <ctype.h>
 #include <errno.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <sys/ioctl.h>
 #include <termios.h>
 #include <unistd.h>
 
@@ -11,7 +14,14 @@
 #define CTRL_KEY(k) ((k) & 0x1f)
 
 /*** Data ***/
-struct termios orig_termios_config;
+
+typedef struct editorConfig {
+  int screenRows;
+  int screenCols;
+  struct termios orig_termios;
+} EditorConfig;
+
+EditorConfig ec;
 
 /*** Terminal ***/
 void die(const char *s) {
@@ -23,18 +33,18 @@ void die(const char *s) {
 }
 
 void disableRawMode() {
-  if (tcsetattr(STDIN_FILENO, TCSAFLUSH, &orig_termios_config) == -1)
+  if (tcsetattr(STDIN_FILENO, TCSAFLUSH, &ec.orig_termios) == -1)
     die("disableRawMode - tcsetattr");
 }
 
 void enableRawMode() {
 
-  if (tcgetattr(STDIN_FILENO, &orig_termios_config) == -1)
+  if (tcgetattr(STDIN_FILENO, &ec.orig_termios) == -1)
     die("enableRawMode - Get terminal attributes before enabling raw mode "
         "using tcgetattr");
   atexit(disableRawMode);
 
-  struct termios raw = orig_termios_config;
+  struct termios raw = ec.orig_termios;
 
   raw.c_iflag &= ~(IXON | ICRNL | BRKINT | INPCK |
                    ISTRIP); // Turn off software flow control bytes (ctrl+s and
@@ -46,7 +56,8 @@ void enableRawMode() {
 
   raw.c_cflag |= (CS8); // Character size to 8 bits (probably already setted)
 
-  raw.c_oflag &= ~(OPOST);
+  raw.c_oflag &=
+      ~(OPOST); // Turn off output post processing (\n turns into \r\n)
 
   raw.c_lflag &=
       ~(ECHO | ICANON | ISIG |
@@ -76,10 +87,37 @@ char editorReadKey() {
   return key_pressed;
 }
 
+int getWindowSize(int *rows, int *cols) {
+  struct winsize ws;
+
+  if (ioctl(STDOUT_FILENO, TIOCGWINSZ, &ws) == -1 || cols == 0) {
+    return -1;
+  } else {
+    *cols = ws.ws_col;
+    *rows = ws.ws_row;
+    return 0;
+  }
+}
+
 /*** Output ***/
-void editorRefreshScreen() {
+void editorEraseAndMoveCursor() {
   write(STDOUT_FILENO, "\x1b[2J", 4);
   write(STDOUT_FILENO, "\x1b[H", 3);
+}
+
+void editorDrawRows() {
+  int i;
+  for (i = 0; i < ec.screenRows; i++) {
+    write(STDOUT_FILENO, "~\r\n", 3);
+  }
+}
+
+void editorRefreshScreen() {
+  editorEraseAndMoveCursor();
+
+  editorDrawRows();
+
+  write(STDOUT_FILENO, "\x1b]H", 3);
 }
 
 /*** input ***/
@@ -88,16 +126,22 @@ void editorProcessKeypress() {
 
   switch (key_pressed) {
   case CTRL_KEY('q'):
-    editorRefreshScreen();
+    editorEraseAndMoveCursor();
     exit(0);
     break;
   }
 }
 
 /*** Init ***/
-int main() {
+void initEditor() {
+  if (getWindowSize(&ec.screenRows, &ec.screenCols) == -1) {
+    die("initEditor - get window size");
+  }
+}
 
+int main() {
   enableRawMode();
+  initEditor();
 
   while (1) {
     editorRefreshScreen();
