@@ -15,6 +15,9 @@ struct termios orig_termios_config;
 
 /*** Terminal ***/
 void die(const char *s) {
+  write(STDOUT_FILENO, "\x1b[2J", 4);
+  write(STDOUT_FILENO, "\x1b[H", 3);
+
   perror(s);
   exit(1);
 }
@@ -73,23 +76,31 @@ char editorReadKey() {
   return key_pressed;
 }
 
+/*** Output ***/
+void editorRefreshScreen() {
+  write(STDOUT_FILENO, "\x1b[2J", 4);
+  write(STDOUT_FILENO, "\x1b[H", 3);
+}
+
 /*** input ***/
 void editorProcessKeypress() {
   char key_pressed = editorReadKey();
 
   switch (key_pressed) {
   case CTRL_KEY('q'):
+    editorRefreshScreen();
     exit(0);
     break;
   }
 }
+
 /*** Init ***/
 int main() {
 
   enableRawMode();
 
-  char c;
   while (1) {
+    editorRefreshScreen();
     editorProcessKeypress();
   }
 
